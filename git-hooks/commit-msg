@@ -29,14 +29,19 @@ if [ -f "$COMMIT_MSG_FILE" ]; then
     # 2. Co-authored-by lines where the author name starts with a known AI tool
     #    The trailing ([[:space:]]|<|$) ensures we match whole words (e.g. "Claude"
     #    but also "Claude Opus 4.6" while not matching a hypothetical "Claudette").
-    AI_NAMES_PATTERN='^[[:space:]]*co-authored?-by[[:space:]]*:[[:space:]]*(github[[:space:]]+copilot|copilot[[:space:]]+autofix|copilot|claude|amazon[[:space:]]+q|amazon[[:space:]]+codewhisperer|codewhisperer|gemini|chatgpt|gpt-?[[:digit:]]+|cursor|codeium|tabnine|windsurf|opencode)([[:space:]]|<|$)'
+    AI_NAMES_PATTERN='^[[:space:]]*co-authored?-by[[:space:]]*:[[:space:]]*(github[[:space:]]+copilot|copilot[[:space:]]+autofix|copilot-swe-agent(\[bot\])?|copilot|claude|amazon[[:space:]]+q|amazon[[:space:]]+codewhisperer|codewhisperer|gemini|chatgpt|gpt-?[[:digit:]]+|cursor|codeium|tabnine|windsurf|opencode)([[:space:]]|<|$)'
 
     # 3. Co-authored-by lines whose email domain belongs to a known AI provider
     AI_EMAIL_PATTERN='^[[:space:]]*co-authored?-by[[:space:]]*:.*<?[^>[:space:]]*@(anthropic\.com|cursor\.sh|cursor\.com|codeium\.com|cognition\.ai)[^>[:space:]]*>?'
 
+    # 4. Co-authored-by GitHub's Copilot bot noreply address (<id>+Copilot@...).
+    #    users.noreply.github.com is shared with humans, so match only the
+    #    bot's local part.
+    COPILOT_EMAIL_PATTERN='^[[:space:]]*co-authored?-by[[:space:]]*:.*[[:digit:]]+\+copilot@users\.noreply\.github\.com'
+
     # Passed through the environment rather than awk -v, which would interpret
     # the backslashes in the patterns and in Windows paths.
-    export COMMIT_MSG_FILE MARKER_PATTERN AI_NAMES_PATTERN AI_EMAIL_PATTERN
+    export COMMIT_MSG_FILE MARKER_PATTERN AI_NAMES_PATTERN AI_EMAIL_PATTERN COPILOT_EMAIL_PATTERN
 
     # Drop AI lines, strip CRs, remove trailing blank lines, and rewrite the
     # file in place once all input has been read.
@@ -45,6 +50,7 @@ if [ -f "$COMMIT_MSG_FILE" ]; then
         l ~ ENVIRON["MARKER_PATTERN"]   { next }
         l ~ ENVIRON["AI_NAMES_PATTERN"] { next }
         l ~ ENVIRON["AI_EMAIL_PATTERN"] { next }
+        l ~ ENVIRON["COPILOT_EMAIL_PATTERN"] { next }
         { lines[++n] = $0; if ($0 ~ /[^[:space:]]/) last = n }
         END {
             out = ENVIRON["COMMIT_MSG_FILE"]

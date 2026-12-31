@@ -133,6 +133,31 @@ Describe 'Remove-AITrailers' {
             $result | Should -Not -Match 'Co-authored-by'
             $result[0] | Should -Be 'Fix bug'
         }
+
+        It 'removes Co-authored-by: copilot-swe-agent[bot] (Copilot coding agent)' {
+            $lines = @('Fix bug', '', 'Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>')
+            $result = @(Remove-AITrailers -Lines $lines)
+            $result | Should -Not -Match 'copilot-swe-agent'
+            $result[0] | Should -Be 'Fix bug'
+        }
+
+        It 'removes any name using the Copilot bot noreply address' {
+            $lines = @('Fix bug', '', 'Co-authored-by: Some New Bot Name <198982749+Copilot@users.noreply.github.com>')
+            $result = @(Remove-AITrailers -Lines $lines)
+            $result | Should -Not -Match 'Co-authored-by'
+        }
+
+        It 'preserves a human using a GitHub noreply address' {
+            $lines = @(
+                'Fix bug',
+                '',
+                'Co-authored-by: BenjaminMichaelis <22186029+BenjaminMichaelis@users.noreply.github.com>',
+                'Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>'
+            )
+            $result = @(Remove-AITrailers -Lines $lines)
+            $result | Should -Contain 'Co-authored-by: BenjaminMichaelis <22186029+BenjaminMichaelis@users.noreply.github.com>'
+            $result | Should -Not -Match 'copilot-swe-agent'
+        }
     }
 
     Context 'Claude / Anthropic Co-authored-by is removed' {
@@ -520,6 +545,19 @@ Made-with: Cursor
         $result = Invoke-BashHook $content
         $result | Should -Not -Match 'CO-AUTHORED-BY'
         $result | Should -Not -Match 'MADE-WITH'
+    }
+
+    It 'removes copilot-swe-agent[bot] and keeps a human noreply co-author' {
+        $content = "Fix bug`n`nCo-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>`nCo-authored-by: BenjaminMichaelis <22186029+BenjaminMichaelis@users.noreply.github.com>`n"
+        $result = Invoke-BashHook $content
+        $result | Should -Not -Match 'copilot-swe-agent'
+        $result | Should -Match '22186029\+BenjaminMichaelis'
+    }
+
+    It 'removes any name using the Copilot bot noreply address' {
+        $content = "Fix bug`n`nCo-authored-by: Some New Bot Name <198982749+Copilot@users.noreply.github.com>`n"
+        $result = Invoke-BashHook $content
+        $result.Trim() | Should -Be 'Fix bug'
     }
 
     It 'preserves a human whose name starts with an AI name (Claudette)' {

@@ -32,16 +32,22 @@ function Remove-AITrailers {
     # 2. Co-authored-by where the name starts with a known AI tool
     #    The trailing (\s|<|$) keeps whole-word matching so "Claude" still
     #    matches "Claude Opus 4.6" but won't silently drop "Claudette Smith".
-    $aiNamesPattern = '^\s*co-authored?-by\s*:\s*(github\s+copilot|copilot\s+autofix|copilot|claude|amazon\s+q|amazon\s+codewhisperer|codewhisperer|gemini|chatgpt|gpt-?\d+|cursor|codeium|tabnine|windsurf|opencode)(\s|<|$)'
+    $aiNamesPattern = '^\s*co-authored?-by\s*:\s*(github\s+copilot|copilot\s+autofix|copilot-swe-agent(\[bot\])?|copilot|claude|amazon\s+q|amazon\s+codewhisperer|codewhisperer|gemini|chatgpt|gpt-?\d+|cursor|codeium|tabnine|windsurf|opencode)(\s|<|$)'
 
     # 3. Co-authored-by whose email domain belongs to a known AI provider
     $aiEmailPattern = '^\s*co-authored?-by\s*:.*<?[^>\s]*@(anthropic\.com|cursor\.sh|cursor\.com|codeium\.com|cognition\.ai)[^>\s]*>?'
+
+    # 4. Co-authored-by GitHub's Copilot bot noreply address (<id>+Copilot@...).
+    #    users.noreply.github.com is shared with humans, so match only the
+    #    bot's local part.
+    $copilotEmailPattern = '^\s*co-authored?-by\s*:.*\d+\+copilot@users\.noreply\.github\.com'
 
     $filtered = [System.Collections.Generic.List[string]]::new()
     foreach ($line in $Lines) {
         if ($line -imatch $markerPattern)  { continue }
         if ($line -imatch $aiNamesPattern) { continue }
         if ($line -imatch $aiEmailPattern) { continue }
+        if ($line -imatch $copilotEmailPattern) { continue }
         $filtered.Add($line)
     }
 
