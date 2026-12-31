@@ -133,6 +133,31 @@ Describe 'Remove-AITrailers' {
             $result | Should -Not -Match 'Co-authored-by'
             $result[0] | Should -Be 'Fix bug'
         }
+
+        It 'removes Co-authored-by: copilot-swe-agent[bot] (Copilot coding agent)' {
+            $lines = @('Fix bug', '', 'Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>')
+            $result = @(Remove-AITrailers -Lines $lines)
+            $result | Should -Not -Match 'copilot-swe-agent'
+            $result[0] | Should -Be 'Fix bug'
+        }
+
+        It 'removes any name using the Copilot bot noreply address' {
+            $lines = @('Fix bug', '', 'Co-authored-by: Some New Bot Name <198982749+Copilot@users.noreply.github.com>')
+            $result = @(Remove-AITrailers -Lines $lines)
+            $result | Should -Not -Match 'Co-authored-by'
+        }
+
+        It 'preserves a human using a GitHub noreply address' {
+            $lines = @(
+                'Fix bug',
+                '',
+                'Co-authored-by: BenjaminMichaelis <22186029+BenjaminMichaelis@users.noreply.github.com>',
+                'Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>'
+            )
+            $result = @(Remove-AITrailers -Lines $lines)
+            $result | Should -Contain 'Co-authored-by: BenjaminMichaelis <22186029+BenjaminMichaelis@users.noreply.github.com>'
+            $result | Should -Not -Match 'copilot-swe-agent'
+        }
     }
 
     Context 'Claude / Anthropic Co-authored-by is removed' {
@@ -383,19 +408,42 @@ Describe 'bash commit-msg regex patterns' {
 }
 
 # ---------------------------------------------------------------------------
-# End-to-end tests for the bash hook (skipped on Windows)
+# End-to-end tests for the sh hook
+# On Windows this uses Git for Windows' own sh (the one git runs hooks with),
+# not whatever `bash` is on PATH (which may be WSL).
 # ---------------------------------------------------------------------------
-Describe 'commit-msg bash hook (end-to-end)' -Skip:($IsWindows -or -not (Get-Command bash -ErrorAction SilentlyContinue)) {
+BeforeDiscovery {
+    function Get-HookShell {
+        if ($IsWindows) {
+            $execPath = git --exec-path 2>$null   # <git>/mingw64/libexec/git-core
+            if ($execPath) {
+                $sh = Join-Path (Split-Path (Split-Path (Split-Path $execPath))) 'bin/sh.exe'
+                if (Test-Path $sh) { return $sh }
+            }
+            return $null
+        }
+        (Get-Command sh -ErrorAction SilentlyContinue).Source
+    }
+    $script:hookShellFound = [bool](Get-HookShell)
+}
+
+Describe 'commit-msg bash hook (end-to-end)' -Skip:(-not $script:hookShellFound) {
     BeforeAll {
         $hookDir  = Split-Path -Parent $PSScriptRoot
         $bashHook = Join-Path $hookDir 'commit-msg'
+        if ($IsWindows) {
+            $execPath  = git --exec-path
+            $hookShell = Join-Path (Split-Path (Split-Path (Split-Path $execPath))) 'bin/sh.exe'
+        } else {
+            $hookShell = (Get-Command sh).Source
+        }
 
         function Invoke-BashHook {
             param([string]$Content)
             $tmp = [System.IO.Path]::GetTempFileName()
             try {
                 [System.IO.File]::WriteAllText($tmp, $Content, (New-Object System.Text.UTF8Encoding $false))
-                & bash $bashHook $tmp 2>&1 | Out-Null
+                & $hookShell $bashHook $tmp 2>&1 | Out-Null
                 return [System.IO.File]::ReadAllText($tmp)
             }
             finally {
@@ -497,5 +545,41 @@ Made-with: Cursor
         $result = Invoke-BashHook $content
         $result | Should -Not -Match 'CO-AUTHORED-BY'
         $result | Should -Not -Match 'MADE-WITH'
+    }
+
+    It 'removes copilot-swe-agent[bot] and keeps a human noreply co-author' {
+        $content = "Fix bug`n`nCo-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>`nCo-authored-by: BenjaminMichaelis <22186029+BenjaminMichaelis@users.noreply.github.com>`n"
+        $result = Invoke-BashHook $content
+        $result | Should -Not -Match 'copilot-swe-agent'
+        $result | Should -Match '22186029\+BenjaminMichaelis'
+    }
+
+    It 'removes any name using the Copilot bot noreply address' {
+        $content = "Fix bug`n`nCo-authored-by: Some New Bot Name <198982749+Copilot@users.noreply.github.com>`n"
+        $result = Invoke-BashHook $content
+        $result.Trim() | Should -Be 'Fix bug'
+    }
+
+    It 'preserves a human whose name starts with an AI name (Claudette)' {
+        $content = "Fix bug`n`nCo-authored-by: Claudette Smith <c@example.com>`n"
+        $result = Invoke-BashHook $content
+        $result | Should -Match 'Claudette Smith'
+    }
+
+    It 'normalises CRLF input to LF and strips trailing blank lines' {
+        $content = "Fix bug`r`n`r`nBody`r`n`r`nCo-authored-by: Claude <noreply@anthropic.com>`r`n`r`n"
+        $result = Invoke-BashHook $content
+        $result | Should -BeExactly "Fix bug`n`nBody`n"
+    }
+
+    It 'keeps backslashes in the message body intact' {
+        $content = "Fix path C:\temp\new\file`n"
+        $result = Invoke-BashHook $content
+        $result | Should -BeExactly "Fix path C:\temp\new\file`n"
+    }
+
+    It 'leaves an empty message empty' {
+        $result = Invoke-BashHook ''
+        $result | Should -BeExactly ''
     }
 }
