@@ -1,0 +1,34 @@
+#!/bin/sh
+# Installed by BenjaminMichaelis/Config git-hooks (run-local-hook)
+#
+# Setting a global core.hooksPath makes git ignore every repository's own
+# .git/hooks directory. This script is installed into the global hooks
+# directory under each client-side hook name; it simply runs the repository's
+# hook of the same name, if there is one, so tools such as pre-commit, husky
+# (v4) and Gerrit's commit-msg keep working.
+#
+# commit-msg also sources this file after filtering AI trailers.
+#
+# The common path (a normal checkout with no local hook) uses only shell
+# builtins, so it adds no extra processes to every git command.
+
+hook_name=${0##*/}
+
+# Git runs hooks from the top of the worktree. In a normal checkout GIT_DIR is
+# unset and .git is a directory; worktrees and submodules need git to resolve
+# the common directory that holds hooks/.
+if [ -z "${GIT_DIR-}" ] && [ -d .git ]; then
+    git_common_dir=.git
+else
+    git_common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+fi
+
+local_hook="$git_common_dir/hooks/$hook_name"
+[ -f "$local_hook" ] && [ -x "$local_hook" ] || exit 0
+
+# Never run ourselves again if core.hooksPath points at this repo's .git/hooks.
+if [ "$(cd "${0%/*}" && pwd -P)" = "$(cd "$git_common_dir/hooks" && pwd -P)" ]; then
+    exit 0
+fi
+
+exec "$local_hook" "$@"

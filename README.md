@@ -3,6 +3,9 @@
 ## Git Hooks
 
 Strips AI-generated trailers (e.g. `Co-authored-by: Copilot`) from commit messages automatically.
+Human co-authors are kept.
+
+The installer sets a global `core.hooksPath`, which normally stops git from running each repository's own `.git/hooks`. To keep those working, it also installs `run-local-hook` under every client-side hook name (pre-commit, pre-push, …). That pass-through runs the repository's hook of the same name, if there is one. It won't overwrite existing hooks it didn't install, such as Git LFS's, and it warns about them instead.
 
 **macOS / Linux:**
 

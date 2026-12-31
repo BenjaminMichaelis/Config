@@ -1,7 +1,11 @@
-#!/usr/bin/env bash
-# commit-msg git hook
+#!/bin/sh
+# commit-msg / prepare-commit-msg git hook (installed under both names)
 # Strips AI-generated trailer lines from commit messages while preserving
-# human Co-authored-by, Signed-off-by, and all other content.
+# human Co-authored-by, Signed-off-by, and all other content, then runs the
+# repository's own hook of the same name (if any) via run-local-hook.
+#
+# As prepare-commit-msg it also covers `git commit --no-verify`, which skips
+# commit-msg; as commit-msg it catches anything added in the editor.
 #
 # Handles (case-insensitive) lines such as:
 #   Made-with: Cursor
@@ -10,41 +14,50 @@
 #   Co-authored-by: Copilot Autofix powered by AI <175728472+Copilot@users.noreply.github.com>
 #   Co-authored-by: Amazon Q <q@amazon.com>
 #   Generated-by: GitHub Copilot
+#
+# The whole message is filtered by a single awk process (no per-line grep
+# subprocesses), which matters on Windows where process creation is slow.
 
 COMMIT_MSG_FILE="$1"
-[ -f "$COMMIT_MSG_FILE" ] || exit 0
 
-# 1. Trailer keys that always indicate AI-generated content
-MARKER_PATTERN='^[[:space:]]*(made-with|generated-by|suggested-by)[[:space:]]*:'
+if [ -f "$COMMIT_MSG_FILE" ]; then
+    # Patterns are matched against the lower-cased line, so keep them lower-case.
 
-# 2. Co-authored-by lines where the author name starts with a known AI tool
-#    The trailing ([[:space:]]|<|$) ensures we match whole words (e.g. "Claude"
-#    but also "Claude Opus 4.6" while not matching a hypothetical "Claudette").
-AI_NAMES_PATTERN='^[[:space:]]*co-authored?-by[[:space:]]*:[[:space:]]*(github[[:space:]]+copilot|copilot[[:space:]]+autofix|copilot|claude|amazon[[:space:]]+q|amazon[[:space:]]+codewhisperer|codewhisperer|gemini|chatgpt|gpt-?[[:digit:]]+|cursor|codeium|tabnine|windsurf|opencode)([[:space:]]|<|$)'
+    # 1. Trailer keys that always indicate AI-generated content
+    MARKER_PATTERN='^[[:space:]]*(made-with|generated-by|suggested-by)[[:space:]]*:'
 
-# 3. Co-authored-by lines whose email domain belongs to a known AI provider
-AI_EMAIL_PATTERN='^[[:space:]]*co-authored?-by[[:space:]]*:.*<?[^>[:space:]]*@(anthropic\.com|cursor\.sh|cursor\.com|codeium\.com|cognition\.ai)[^>[:space:]]*>?'
+    # 2. Co-authored-by lines where the author name starts with a known AI tool
+    #    The trailing ([[:space:]]|<|$) ensures we match whole words (e.g. "Claude"
+    #    but also "Claude Opus 4.6" while not matching a hypothetical "Claudette").
+    AI_NAMES_PATTERN='^[[:space:]]*co-authored?-by[[:space:]]*:[[:space:]]*(github[[:space:]]+copilot|copilot[[:space:]]+autofix|copilot|claude|amazon[[:space:]]+q|amazon[[:space:]]+codewhisperer|codewhisperer|gemini|chatgpt|gpt-?[[:digit:]]+|cursor|codeium|tabnine|windsurf|opencode)([[:space:]]|<|$)'
 
-tmp=$(mktemp) || exit 1
-trap 'rm -f "$tmp"' EXIT
+    # 3. Co-authored-by lines whose email domain belongs to a known AI provider
+    AI_EMAIL_PATTERN='^[[:space:]]*co-authored?-by[[:space:]]*:.*<?[^>[:space:]]*@(anthropic\.com|cursor\.sh|cursor\.com|codeium\.com|cognition\.ai)[^>[:space:]]*>?'
 
-while IFS= read -r line || [ -n "$line" ]; do
-    # Strip trailing carriage return to handle CRLF input safely
-    line="${line%$'\r'}"
+    # Passed through the environment rather than awk -v, which would interpret
+    # the backslashes in the patterns and in Windows paths.
+    export COMMIT_MSG_FILE MARKER_PATTERN AI_NAMES_PATTERN AI_EMAIL_PATTERN
 
-    if printf '%s\n' "$line" | grep -qiE "$MARKER_PATTERN"; then
-        continue
-    fi
-    if printf '%s\n' "$line" | grep -qiE "$AI_NAMES_PATTERN"; then
-        continue
-    fi
-    if printf '%s\n' "$line" | grep -qiE "$AI_EMAIL_PATTERN"; then
-        continue
-    fi
-    printf '%s\n' "$line"
-done < "$COMMIT_MSG_FILE" > "$tmp"
+    # Drop AI lines, strip CRs, remove trailing blank lines, and rewrite the
+    # file in place once all input has been read.
+    awk '
+        { sub(/\r$/, ""); l = tolower($0) }
+        l ~ ENVIRON["MARKER_PATTERN"]   { next }
+        l ~ ENVIRON["AI_NAMES_PATTERN"] { next }
+        l ~ ENVIRON["AI_EMAIL_PATTERN"] { next }
+        { lines[++n] = $0; if ($0 ~ /[^[:space:]]/) last = n }
+        END {
+            out = ENVIRON["COMMIT_MSG_FILE"]
+            printf "" > out
+            for (i = 1; i <= last; i++) print lines[i] > out
+            close(out)
+        }
+    ' "$COMMIT_MSG_FILE" || exit 1
+fi
 
-# Remove trailing blank lines to avoid leaving a dangling blank when all
-# trailers were stripped, then overwrite the original commit-msg file.
-awk '/[^[:space:]]/{last=NR} {lines[NR]=$0} END{for(i=1;i<=last;i++) print lines[i]}' \
-    "$tmp" > "$COMMIT_MSG_FILE"
+# Chain to the repository's own commit-msg hook (it sees the cleaned message).
+# A global core.hooksPath otherwise means .git/hooks is never consulted.
+if [ -f "${0%/*}/run-local-hook" ]; then
+    . "${0%/*}/run-local-hook"
+fi
+exit 0
