@@ -60,6 +60,13 @@ properties:
         source: winget
     - resource: Microsoft.WinGet.DSC/WinGetPackage
       directives:
+        description: Install NAPS2
+        allowPrerelease: true
+      settings:
+        id: Cyanfish.NAPS2
+        source: winget
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      directives:
         description: Install LibreOffice
         allowPrerelease: true
       settings:
